@@ -466,7 +466,9 @@ module spatz_decoder
         riscv_instr::VSLIDE1UP_VX,
         riscv_instr::VSLIDEDOWN_VX,
         riscv_instr::VSLIDEDOWN_VI,
-        riscv_instr::VSLIDE1DOWN_VX: begin
+        riscv_instr::VSLIDE1DOWN_VX,
+        riscv_instr::VCUNPACKI_V,
+        riscv_instr::VCUNPACKR_V: begin
           automatic opcodev_func3_e func3 = opcodev_func3_e'(decoder_req_i.instr[14:12]);
           automatic vreg_t arith_s1       = decoder_req_i.instr[19:15];
           automatic vreg_t arith_s2       = decoder_req_i.instr[24:20];
@@ -690,6 +692,26 @@ module spatz_decoder
               // Switch vs1 and vs2
               spatz_req.vs1                   = arith_s2;
               spatz_req.vs2                   = arith_s1;
+            end
+
+            // complex convert for real and imaginary parts
+            riscv_instr::VCUNPACKI_V: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op      = VCUNPACKI;
+                spatz_req.use_vs1 = 1'b0;
+              end
+              else begin
+                illegal_instr = 1'b1;
+              end
+            end
+            riscv_instr::VCUNPACKR_V: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op      = VCUNPACKR;
+                spatz_req.use_vs1 = 1'b0;
+              end
+              else begin
+                illegal_instr = 1'b1;
+              end
             end
 
             // Vector Shift

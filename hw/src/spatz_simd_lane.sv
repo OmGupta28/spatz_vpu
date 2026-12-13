@@ -285,6 +285,8 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; #(
         VMSNE                            : simd_result = Width'(!is_equal);
         // TODO: Change selection when SEW does not equal Width
         VMUL                             : simd_result = mult_result[Width-1:0];
+        VCUNPACKI                        : simd_result = (Width == 64) ? ({op_s2_i[63 : 48], 16'b0, op_s2_i[31 : 16], 16'b0}) : (Width == 32) ? {op_s2_i[31 : 16], 16'b0} : 'b0; // img part in higher 16 bits
+        VCUNPACKR                        : simd_result = (Width == 64) ? ({op_s2_i[47 : 32], 16'b0, op_s2_i[15 : 0], 16'b0}) : (Width == 32) ? {op_s2_i[15 : 0], 16'b0} : 'b0;  // real part in lower 16 bits
         VMULH, VMULHU, VMULHSU           : begin
           simd_result = mult_result[2*Width-1:Width];
           for (int i = 0; i < $clog2(Width/8); i++)

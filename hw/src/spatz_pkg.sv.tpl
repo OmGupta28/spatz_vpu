@@ -180,7 +180,10 @@ package spatz_pkg;
     VF2I, VF2U, VI2F, VU2F, VF2F,
     VFMADD, VFMSUB, VFNMSUB, VFNMADD, VSDOTP,
     // Ventaglio indexed fused-multiply ops (vfxmacc.vrf / vfxmul.vrf)
-    VFXMADD
+    VFXMADD,
+    // Extract real or imaginary part of a complex number
+    VCUNPACKI,
+    VCUNPACKR
   } op_e;
 
   // Execution units
