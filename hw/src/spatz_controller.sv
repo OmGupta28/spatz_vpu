@@ -917,6 +917,7 @@ module spatz_controller
           spatz_req.vtype  = vtype_q;
           spatz_req.vl     = spatz_req.op_arith.widen_vs1 || spatz_req.op_arith.widen_vs2 ? vl_q * 2 : vl_q;
           spatz_req.vstart = vstart_q;
+          spatz_req.zvw_vcsr = zvw_q; // keep a copy of zvw_vcsrs with spatz_req to forward with tag
 
           // Is this a scalar request?
           if (spatz_req.op_arith.is_scalar) begin

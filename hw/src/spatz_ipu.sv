@@ -7,7 +7,7 @@
 // The IPU distributes the operands to the four SIMD lanes and afterwards
 // collects the results.
 
-module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
+module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvwtype_t; #(
     parameter type tag_t    = logic,
     parameter bit  Pipeline = 1
   ) (
@@ -45,7 +45,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
   elen_t  op_s1, op_s2, op_d;
   elenb_t carry;
   vew_e   sew;
-
+  zvwtype_t zvw_q; 
   // Is the operation signed?
   logic is_signed;
 
@@ -78,10 +78,11 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
     `FFL(carry, carry_i, operation_valid_i && operation_ready_o, '0)
     `FFL(sew, sew_i, operation_valid_i && operation_ready_o, rvv_pkg::EW_32)
     `FFL(tag_o, tag_i, operation_valid_i && operation_ready_o, '0)
+    `FFL(zvw_q, tag_i.zvw_tags, operation_valid_i && operation_ready_o, '0)
 
     // Is the operation signed?
     logic is_signed_d;
-    assign is_signed_d = operation_i inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB};
+    assign is_signed_d = operation_i inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT};
     `FFL(is_signed, is_signed_d, operation_valid_i && operation_ready_o, 1'b0)
 
     // Is the operation signed and is this a VMULHSU?
@@ -99,9 +100,10 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
     assign op_d  = op_d_i;
     assign carry = carry_i;
     assign sew   = sew_i;
+    assign zvw_q = tag_i.zvw_tags;
 
     // Is the operation signed?
-    assign is_signed = operation inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB};
+    assign is_signed = operation inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT};
 
     // Is the operation signed and is this a VMULHSU?
     assign is_signed_and_not_vmulhsu = is_signed && (operation != VMULHSU);
@@ -267,6 +269,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[0]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[0]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[0]),
@@ -286,6 +289,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[1]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[1]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[1]),
@@ -305,6 +309,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew16_carry      ),
       .sew_i            (sew                             ),
+      .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew16_res        ),
       .saturated_o      (lane_signal_sat.ew16_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid),
@@ -324,6 +329,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew32_carry      ),
       .sew_i            (sew                             ),
+      .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew32_res        ),
       .saturated_o      (lane_signal_sat.ew32_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew32_valid),
@@ -549,6 +555,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[0]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[0]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[0]),
@@ -568,6 +575,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[1]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[1]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[1]),
@@ -587,6 +595,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[2]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[2]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[2]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[2]),
@@ -606,6 +615,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[3]      ),
       .sew_i            (sew                               ),
+      .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[3]        ),
       .saturated_o      (lane_signal_sat.ew8_sat[3]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[3]),
@@ -625,6 +635,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                          ),
       .carry_i          (lane_signal_inp.ew16_carry[0]      ),
       .sew_i            (sew                                ),
+      .zvw_i            (zvw_q                              ),
       .result_o         (lane_signal_res.ew16_res[0]        ),
       .saturated_o      (lane_signal_sat.ew16_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid[0]),
@@ -644,6 +655,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                          ),
       .carry_i          (lane_signal_inp.ew16_carry[1]      ),
       .sew_i            (sew                                ),
+      .zvw_i            (zvw_q                              ),
       .result_o         (lane_signal_res.ew16_res[1]        ),
       .saturated_o      (lane_signal_sat.ew16_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid[1]),
@@ -663,6 +675,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew32_carry      ),
       .sew_i            (sew                             ),
+      .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew32_res        ),
       .saturated_o      (lane_signal_sat.ew32_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew32_valid),
@@ -682,6 +695,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; #(
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew64_carry      ),
       .sew_i            (sew                             ),
+      .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew64_res        ),
       .saturated_o      (lane_signal_sat.ew64_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew64_valid),

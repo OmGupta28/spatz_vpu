@@ -7,7 +7,7 @@
 // The SIMD lane calculates all simd operations given for a give distinct
 // element width.
 
-module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; #(
+module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvwtype_t; #(
     parameter int  unsigned Width  = 8,
     // Derived parameters. Do not change!
     parameter type          data_t = logic [Width-1:0]
@@ -23,6 +23,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; #(
     input  logic  is_signed_i,
     input  logic  carry_i,
     input  vew_e  sew_i,
+    input  zvwtype_t zvw_i, // to have rounding info regarding shifts 
     // Result Output
     output data_t result_o,
     output logic  saturated_o,
@@ -41,7 +42,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; #(
 
   // Multiplier
   always_comb begin: mult
-    is_mult = operation_valid_i && (operation_i inside {VMACC, VNMSAC, VMADD, VNMSUB, VMUL, VMULH, VMULHU, VMULHSU});
+    is_mult = operation_valid_i && (operation_i inside {VMACC, VNMSAC, VMADD, VNMSUB, VMUL, VMULH, VMULHU, VMULHSU, VMULSFT});
 
     // Mute the multiplier
     mult_result = '0;
@@ -264,6 +265,15 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; #(
           automatic data_t sat = arith_op2[ew-1] ? (Width'(1) << (ew-1)) : ((Width'(1) << (ew-1)) - Width'(1));
           simd_result = ovf ? sat : subtractor_result[Width-1:0];
           saturated_o = ovf;
+        end
+        VMULSFT                          : begin
+          // check high 32 bits for overflow
+          automatic logic signed [2*Width - 1 : 0] tmp = $signed(mult_result) >>> zvw_i.mulsft;
+          // after shifting not all high 32 bits are 0 or 1, then theres overflow
+          automatic logic signed [Width - 1 : 0] upper_half = tmp >>> (ew - 1);
+          automatic logic ovf                   = (upper_half != '0) && (upper_half != '1); 
+          automatic data_t sat                  = tmp[2*ew - 1] ? (Width'(1) << (ew-1)) : ((Width'(1) << (ew-1)) - Width'(1));
+          simd_result                           = ovf ? sat : tmp[Width - 1 : 0];
         end
         VMIN, VMINU                      : simd_result = (!is_greater) ? op_s1_i : op_s2_i;
         VMAX, VMAXU                      : simd_result = is_greater ? op_s1_i : op_s2_i;

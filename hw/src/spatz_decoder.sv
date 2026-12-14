@@ -468,7 +468,9 @@ module spatz_decoder
         riscv_instr::VSLIDEDOWN_VI,
         riscv_instr::VSLIDE1DOWN_VX,
         riscv_instr::VCUNPACKI_V,
-        riscv_instr::VCUNPACKR_V: begin
+        riscv_instr::VCUNPACKR_V,
+        riscv_instr::VDSMUL_VS,
+        riscv_instr::VDSMUL_VV: begin
           automatic opcodev_func3_e func3 = opcodev_func3_e'(decoder_req_i.instr[14:12]);
           automatic vreg_t arith_s1       = decoder_req_i.instr[19:15];
           automatic vreg_t arith_s2       = decoder_req_i.instr[24:20];
@@ -495,7 +497,17 @@ module spatz_decoder
             end
             OPIVX,
             OPMVX: begin
-              spatz_req.rs1 = decoder_req_i.rs1;
+              unique casez (decoder_req_i.instr)
+                riscv_instr::VDSMUL_VS: begin // the scalar is in the vector reg vs1[0] and not rs1/2
+                  spatz_req.use_vs1       = 1'b1;
+                  spatz_req.vs1           = arith_s1;
+                  spatz_req.is_vs1_scalar = 1'b1;
+                end 
+                default:begin 
+                    spatz_req.rs1           = decoder_req_i.rs1;
+                    spatz_req.is_vs1_scalar = 1'b0; 
+                  end
+              endcase
             end
             default: illegal_instr = 1'b1;
           endcase
@@ -699,8 +711,7 @@ module spatz_decoder
               if (decoder_req_i.vtype.vsew == EW_32) begin
                 spatz_req.op      = VCUNPACKI;
                 spatz_req.use_vs1 = 1'b0;
-              end
-              else begin
+              end else begin 
                 illegal_instr = 1'b1;
               end
             end
@@ -708,8 +719,16 @@ module spatz_decoder
               if (decoder_req_i.vtype.vsew == EW_32) begin
                 spatz_req.op      = VCUNPACKR;
                 spatz_req.use_vs1 = 1'b0;
+              end else begin
+                illegal_instr = 1'b1;
               end
-              else begin
+            end
+  
+            riscv_instr::VDSMUL_VS,
+            riscv_instr::VDSMUL_VV: begin
+              if(decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op = VMULSFT;
+              end else begin
                 illegal_instr = 1'b1;
               end
             end

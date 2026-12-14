@@ -78,6 +78,8 @@ module spatz_vfu
     logic is_merge;
     // valid bytes in this VRF word
     logic [$clog2(VRFWordBWidth+1)-1:0] valid_bytes;
+    // Zvw csr fields
+    zvwtype_t zvw_tags;
   } vfu_tag_t;
 
   logic [N_FPU-1:0] fpu_load_ready;
@@ -674,6 +676,11 @@ module spatz_vfu
                       for (int e = 0; e < N_FU*ELENB/8; e++) mmask[e*64 +: 64] = {64{operand_v0_t_q[vl_q + e]}};
               endcase
               operand1 = (operand1 & mmask) | (operand2 & ~mmask);
+            end
+              // operand 2 gets selected normal and this is ignored for .vv instructions
+            if (spatz_req.is_vs1_scalar) begin
+              // its confirmm that its EW_32
+              operand1 = MAXEW == EW_32 ? {1*N_FU{vrf_rdata_i[1][31 : 0]}} : {2*N_FU{vrf_rdata_i[1][31 : 0]}}; // vs1[0]
             end
           end
       end
@@ -1314,7 +1321,8 @@ module spatz_vfu
       vm             : spatz_req.op_arith.vm,
       vma            : spatz_req.vtype.vma,
       is_merge       : ((spatz_req.op == VMERGE) || (spatz_req.op == VFMERGE)),
-      valid_bytes    : valid_bytes_wr // count of the number of valid bytes in the VRF word (write side)
+      valid_bytes    : valid_bytes_wr, // count of the number of valid bytes in the VRF word (write side)
+      zvw_tags       : spatz_req.zvw_vcsr
     };
 
     case(operand_state_q)
@@ -1328,10 +1336,10 @@ module spatz_vfu
           vrf_raddr_o = vreg_addr_d;
         end
         else begin
-
+          // vstart doesn't matter for .vs types where scalar is in vs1[0] as we always use the 0th element as the scalar 
           if (spatz_req_valid && vl_q == '0) begin
             vreg_addr_d[0] = (spatz_req.vs2 + vstart) << $clog2(NrWordsPerVector);
-            vreg_addr_d[1] = (spatz_req.vs1 + vstart) << $clog2(NrWordsPerVector);
+            vreg_addr_d[1] = spatz_req.is_vs1_scalar ? spatz_req.vs1 << $clog2(NrWordsPerVector) : (spatz_req.vs1 + vstart) << $clog2(NrWordsPerVector);
             vreg_addr_d[2] = (spatz_req.vd + vstart) << $clog2(NrWordsPerVector);
 
           // Direct feedthrough
@@ -1340,14 +1348,15 @@ module spatz_vfu
             input_tag.vd_addr = vfu_rsp_addr_t'(vreg_addr_d[2]);
 
           // Did we commit a word already?
-          if (word_issued) begin
+          // Gate vs1 to not update the word address
+          if (word_issued) begin 
             vreg_addr_d[0] = vreg_addr_d[0] + (!spatz_req.op_arith.widen_vs2 || widening_upper_q);
-            vreg_addr_d[1] = vreg_addr_d[1] + (!spatz_req.op_arith.widen_vs1 || widening_upper_q);
+            vreg_addr_d[1] = spatz_req.is_vs1_scalar ? vreg_addr_d[1] : vreg_addr_d[1] + (!spatz_req.op_arith.widen_vs1 || widening_upper_q);
             vreg_addr_d[2] = vreg_addr_d[2] + (!spatz_req.op_arith.is_reduction && (!spatz_req.op_arith.is_narrowing || narrowing_upper_q) && !is_cmp_req);
           end
           end else if (spatz_req_valid && vl_q < spatz_req.vl && word_issued) begin
             vreg_addr_d[0] = vreg_addr_q[0] + (!spatz_req.op_arith.widen_vs2 || widening_upper_q);
-            vreg_addr_d[1] = vreg_addr_q[1] + (!spatz_req.op_arith.widen_vs1 || widening_upper_q);
+            vreg_addr_d[1] = spatz_req.is_vs1_scalar ? vreg_addr_q[1] : vreg_addr_q[1] + (!spatz_req.op_arith.widen_vs1 || widening_upper_q);
             vreg_addr_d[2] = vreg_addr_q[2] + (!spatz_req.op_arith.is_reduction && (!spatz_req.op_arith.is_narrowing || narrowing_upper_q) && !is_cmp_req);
           end
         end

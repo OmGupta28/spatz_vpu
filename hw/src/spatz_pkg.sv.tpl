@@ -183,7 +183,9 @@ package spatz_pkg;
     VFXMADD,
     // Extract real or imaginary part of a complex number
     VCUNPACKI,
-    VCUNPACKR
+    VCUNPACKR,
+    // Multiply and shift
+    VMULSFT
   } op_e;
 
   // Execution units
@@ -329,6 +331,9 @@ package spatz_pkg;
     logic use_vd;
     logic vd_is_src;
 
+    // vector reg vs1[0] is used as a scalar
+    logic is_vs1_scalar;
+
     // Scalar input values
     elen_t rs1;
     elen_t rs2;
@@ -365,6 +370,7 @@ package spatz_pkg;
     vtype_t vtype;
     vlen_t vl;
     vlen_t vstart;
+    zvwtype_t zvw_vcsr;
   } spatz_req_t;
 
   //////////////////////////////////
