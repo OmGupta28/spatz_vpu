@@ -80,6 +80,7 @@ module spatz_vfu
     logic [$clog2(VRFWordBWidth+1)-1:0] valid_bytes;
     // Zvw csr fields
     zvwtype_t zvw_tags;
+    logic is_mulsft_write;
   } vfu_tag_t;
 
   logic [N_FPU-1:0] fpu_load_ready;
@@ -252,6 +253,7 @@ module spatz_vfu
 
   // it represents the VRF word index. Multiplication by 8 to account for LMUL
   logic [$clog2(NrWordsPerVector*8):0] word_idx_d, word_idx_q;
+  logic [$clog2(NrWordsPerVector*8):0] word_idx_mulsft_d, word_idx_mulsft_q;
   logic [$clog2(N_FU)-1:0] divsqrt_slot_q, divsqrt_slot_d;
   logic divsqrt_inflight_q, divsqrt_inflight_d;
   logic last_divsqrt;
@@ -259,7 +261,7 @@ module spatz_vfu
   assign last_divsqrt = divsqrt_shared_active ? ((vl_q + (divsqrt_slot_q+1)*nr_elem_word_divsqrt) >= spatz_req.vl) : 1'b0;
 
   `FF(word_idx_q, word_idx_d, '0)
-
+  `FF(word_idx_mulsft_q, word_idx_mulsft_d, '0)
   // All the results of the current VRF word in the FUs are ready
   logic fu_word_complete;
   assign fu_word_complete = &(result_valid | ~pending_results);
@@ -364,7 +366,7 @@ module spatz_vfu
       // On reduction_done the retiring op is spatz_req, and a reduction emits a vector response
       vfu_rsp_o.id      = reduction_done ? spatz_req.id : result_tag.id;
       vfu_rsp_o.rd      = result_tag.vd_addr[GPRWidth-1:0];
-      vfu_rsp_o.wb      = result_tag.wb && !reduction_done;
+      vfu_rsp_o.wb      = result_tag.is_mulsft_write ? 1'b0 : result_tag.wb && !reduction_done;
       vfu_rsp_o.result  = (result_tag.wb && !reduction_done) ? scalar_result : '0;
       vfu_rsp_valid_o   = 1'b1;
     end
@@ -1010,7 +1012,7 @@ module spatz_vfu
         word_issued = fu_can_accept && fu_word_can_advance;
 
         // Are we ready to accept a result?
-        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || vrf_wvalid_i || (result_tag.is_cmp && !result_tag.last));
+        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || (vrf_wvalid_i || result_tag.is_mulsft_write) || (result_tag.is_cmp && !result_tag.last));
 
         // Initialize the pointers
         reduction_pointer_d = '0;
@@ -1022,7 +1024,7 @@ module spatz_vfu
 
       Reduction_Wait: begin
         // Are we ready to accept a result?
-        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || vrf_wvalid_i);
+        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || vrf_wvalid_i || result_tag.is_mulsft_write);
 
         if (vfu_drained)
           reduction_state_d = Reduction_Init;
@@ -1322,7 +1324,8 @@ module spatz_vfu
       vma            : spatz_req.vtype.vma,
       is_merge       : ((spatz_req.op == VMERGE) || (spatz_req.op == VFMERGE)),
       valid_bytes    : valid_bytes_wr, // count of the number of valid bytes in the VRF word (write side)
-      zvw_tags       : spatz_req.zvw_vcsr
+      zvw_tags       : spatz_req.zvw_vcsr,
+      is_mulsft_write : spatz_req.is_mulsft_write
     };
 
     case(operand_state_q)
@@ -1514,7 +1517,20 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
     end
   end
 
+ // counter for mulsft array writes 
+  always_comb begin : MULSFT_write_proc
+  word_idx_mulsft_d = word_idx_mulsft_q;
+    if (result_tag.is_mulsft_write && fu_word_complete && result_ready) begin
+      if (result_tag.last) begin
+        word_idx_mulsft_d = '0;
+      end
+      else 
+        word_idx_mulsft_d = word_idx_mulsft_q + 1;
+    end
+  end
+
   logic [N_FU*ELEN-1:0] vreg_wdata, wdata_d, wdata_q;
+  logic [1279:0] mulsft_d, mulsft_q; //32*8*5 entries in bits (total max eles = 32x8)
   always_comb begin : align_result
     // Data from the FU to be written to the VRF
     // For reductions, if the result is present in the buffer used for intra-lane reductions
@@ -1579,19 +1595,30 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
   end
 
   `FF(wdata_q, wdata_d, '0)
+  `FF(mulsft_q, mulsft_d, '0)
 
   // Register file signals
   assign vrf_re_o    = vreg_r_req;
-  assign vrf_we_o    = vreg_we;
+  assign vrf_we_o    = result_tag.is_mulsft_write ? 1'b0 : vreg_we; //if the write is meant for the mulsft array then block vrf writes
   assign vrf_wbe_o   = vreg_wbe;
   always_comb begin : vrf_wdata_proc
+    mulsft_d = mulsft_q;
     if (result_tag.is_cmp) begin
       if(result_tag.vm)
         vrf_wdata_o = wdata_q | vreg_wdata;
       else
         vrf_wdata_o = ((wdata_q | vreg_wdata) & operand_v0_t_q) | (cmp_dst_inactive & ~operand_v0_t_q);
     end else begin
-      vrf_wdata_o = vreg_wdata;
+      if (result_tag.is_mulsft_write) begin
+        for (int i = 0; i < VRFWordWidth/32; i++) begin
+          if (&vreg_wbe[i*4 +: 4]) begin
+            mulsft_d[5 * (word_idx_mulsft_q * (VRFWordWidth / 32) + i) +: 5] = vreg_wdata[32*i +: 5];
+          end
+        end
+        vrf_wdata_o = '0; //if theres a mulsft write then clear this
+      end
+      else
+        vrf_wdata_o = vreg_wdata;
     end
   end
   assign vrf_id_o    = {result_tag.id, {3{spatz_req.id}}};
@@ -1602,6 +1629,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
   //////////
 
   // If there are fewer IPUs than FPUs, pipeline the execution of the integer instructions
+  logic     [5*N_IPU*ELEN/32-1 : 0] int_ipu_mulsft_arr;
   logic     [N_IPU*ELENB-1:0] int_ipu_in_ready;
   logic     [N_IPU*ELEN-1:0]  int_ipu_operand1;
   logic     [N_IPU*ELEN-1:0]  int_ipu_operand2;
@@ -1682,6 +1710,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
 
       // Send operands
       ipu_in_ready     = 1'b0;
+      int_ipu_mulsft_arr = mulsft_q[ipu_operand_pnt_q*5*N_IPU*ELEN/32 +: 5*N_IPU*ELEN/32];
       int_ipu_operand1 = ipu_wide_operand1[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
       int_ipu_operand2 = ipu_wide_operand2[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
       int_ipu_operand3 = ipu_wide_operand3[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
@@ -1726,6 +1755,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
     assign ipu_result_tag   = ipu_result_tag_q;
   end: gen_pipeline_ipu else begin: gen_no_pipeline_ipu
     assign ipu_in_ready         = int_ipu_in_ready;
+    assign int_ipu_mulsft_arr   = mulsft_q;
     assign int_ipu_operand1     = ipu_wide_operand1;
     assign int_ipu_operand2     = ipu_wide_operand2;
     assign int_ipu_operand3     = ipu_wide_operand3;
@@ -1758,6 +1788,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
       .op_s1_i          (int_ipu_operand1[ipu*ELEN +: ELEN]                                                              ),
       .op_s2_i          (int_ipu_operand2[ipu*ELEN +: ELEN]                                                              ),
       .op_d_i           (int_ipu_operand3[ipu*ELEN +: ELEN]                                                              ),
+      .mulsft_ele       (int_ipu_mulsft_arr[ipu*10 +: 10]                                                                  ),
       .tag_i            (input_tag                                                                                       ),
       .carry_i          ('0                                                                                              ),
       .sew_i            (sew                                                                                             ),

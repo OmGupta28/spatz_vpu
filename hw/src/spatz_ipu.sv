@@ -17,6 +17,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     input  op_e    operation_i,
     input  logic   operation_valid_i,
     output logic   operation_ready_o,
+    input  logic [5*ELEN/32:0] mulsft_ele,
     input  elen_t  op_s1_i,
     input  elen_t  op_s2_i,
     input  elen_t  op_d_i,
@@ -46,6 +47,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
   elenb_t carry;
   vew_e   sew;
   zvwtype_t zvw_q; 
+  logic [9:0] mulsft_ele_q;
   // Is the operation signed?
   logic is_signed;
 
@@ -79,6 +81,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     `FFL(sew, sew_i, operation_valid_i && operation_ready_o, rvv_pkg::EW_32)
     `FFL(tag_o, tag_i, operation_valid_i && operation_ready_o, '0)
     `FFL(zvw_q, tag_i.zvw_tags, operation_valid_i && operation_ready_o, '0)
+    `FFL(mulsft_ele_q, mulsft_ele, operation_valid_i && operation_ready_o, '0)
 
     // Is the operation signed?
     logic is_signed_d;
@@ -101,6 +104,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     assign carry = carry_i;
     assign sew   = sew_i;
     assign zvw_q = tag_i.zvw_tags;
+    assign mulsft_ele_q = mulsft_ele;
 
     // Is the operation signed?
     assign is_signed = operation inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT};
@@ -266,6 +270,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[0]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[0]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[0]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[0]      ),
       .sew_i            (sew                               ),
@@ -286,6 +291,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[1]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[1]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[1]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[1]      ),
       .sew_i            (sew                               ),
@@ -306,6 +312,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew16     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew16     ),
       .op_d_i           (lane_signal_inp.ops[2].ew16     ),
+      .mulsft_ele       (/* only for 32b and 64b*/       ),
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew16_carry      ),
       .sew_i            (sew                             ),
@@ -326,6 +333,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew32     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew32     ),
       .op_d_i           (lane_signal_inp.ops[2].ew32     ),
+      .mulsft_ele       (mulsft_ele_q[4:0]               ),
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew32_carry      ),
       .sew_i            (sew                             ),
@@ -552,6 +560,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[0]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[0]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[0]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[0]      ),
       .sew_i            (sew                               ),
@@ -572,6 +581,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[1]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[1]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[1]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[1]      ),
       .sew_i            (sew                               ),
@@ -592,6 +602,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[2]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[2]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[2]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[2]      ),
       .sew_i            (sew                               ),
@@ -612,6 +623,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew8[3]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew8[3]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew8[3]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/         ),
       .is_signed_i      (is_signed                         ),
       .carry_i          (lane_signal_inp.ew8_carry[3]      ),
       .sew_i            (sew                               ),
@@ -632,6 +644,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew16[0]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew16[0]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew16[0]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/          ),
       .is_signed_i      (is_signed                          ),
       .carry_i          (lane_signal_inp.ew16_carry[0]      ),
       .sew_i            (sew                                ),
@@ -652,6 +665,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew16[1]     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew16[1]     ),
       .op_d_i           (lane_signal_inp.ops[2].ew16[1]     ),
+      .mulsft_ele       (/* only for 32b and 64b*/          ),
       .is_signed_i      (is_signed                          ),
       .carry_i          (lane_signal_inp.ew16_carry[1]      ),
       .sew_i            (sew                                ),
@@ -672,6 +686,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew32     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew32     ),
       .op_d_i           (lane_signal_inp.ops[2].ew32     ),
+      .mulsft_ele       (mulsft_ele_q[4:0]               ),
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew32_carry      ),
       .sew_i            (sew                             ),
@@ -692,6 +707,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .op_s1_i          (lane_signal_inp.ops[0].ew64     ),
       .op_s2_i          (lane_signal_inp.ops[1].ew64     ),
       .op_d_i           (lane_signal_inp.ops[2].ew64     ),
+      .mulsft_ele       (mulsft_ele_q[9:5]               ),
       .is_signed_i      (is_signed                       ),
       .carry_i          (lane_signal_inp.ew64_carry      ),
       .sew_i            (sew                             ),

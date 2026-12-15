@@ -185,7 +185,10 @@ package spatz_pkg;
     VCUNPACKI,
     VCUNPACKR,
     // Multiply and shift
-    VMULSFT
+    VMULSFT,
+    // Write element wise shift value in the MULSFT array
+    MULSFTV,
+    MULSFTSI
   } op_e;
 
   // Execution units
@@ -333,6 +336,9 @@ package spatz_pkg;
 
     // vector reg vs1[0] is used as a scalar
     logic is_vs1_scalar;
+
+    // is the destination a write to MULSFT array?
+    logic is_mulsft_write;
 
     // Scalar input values
     elen_t rs1;

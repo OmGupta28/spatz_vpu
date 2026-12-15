@@ -470,7 +470,10 @@ module spatz_decoder
         riscv_instr::VCUNPACKI_V,
         riscv_instr::VCUNPACKR_V,
         riscv_instr::VDSMUL_VS,
-        riscv_instr::VDSMUL_VV: begin
+        riscv_instr::VDSMUL_VV,
+        riscv_instr::VDSMACINI_V,
+        riscv_instr::VDSMACINI_S,
+        riscv_instr::VDSMACINI_I: begin
           automatic opcodev_func3_e func3 = opcodev_func3_e'(decoder_req_i.instr[14:12]);
           automatic vreg_t arith_s1       = decoder_req_i.instr[19:15];
           automatic vreg_t arith_s2       = decoder_req_i.instr[24:20];
@@ -484,6 +487,7 @@ module spatz_decoder
           spatz_req.use_vd      = 1'b1;
           spatz_req.vd          = arith_d;
           spatz_req.ex_unit     = VFU;
+          spatz_req.is_mulsft_write = 1'b0; // default writes go to vrf
 
           // Decide which operands to use (vs1 or rs1 or imm)
           unique case (func3)
@@ -730,6 +734,24 @@ module spatz_decoder
                 spatz_req.op = VMULSFT;
               end else begin
                 illegal_instr = 1'b1;
+              end
+            end
+
+            riscv_instr::VDSMACINI_V: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op              = MULSFTV;
+                spatz_req.use_vd          = 1'b0;
+                spatz_req.use_vs1         = 1'b0;
+                spatz_req.is_mulsft_write = 1'b1;
+              end
+            end
+            riscv_instr::VDSMACINI_S,
+            riscv_instr::VDSMACINI_I: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op              = MULSFTSI;
+                spatz_req.use_vd          = 1'b0;
+                spatz_req.use_vs2         = 1'b0;
+                spatz_req.is_mulsft_write = 1'b1;
               end
             end
 
