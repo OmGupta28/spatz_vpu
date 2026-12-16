@@ -1710,7 +1710,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
 
       // Send operands
       ipu_in_ready     = 1'b0;
-      int_ipu_mulsft_arr = mulsft_q[ipu_operand_pnt_q*5*N_IPU*ELEN/32 +: 5*N_IPU*ELEN/32];
+      int_ipu_mulsft_arr = mulsft_q[5*(vl_q + ipu_operand_pnt_q*N_IPU*ELEN/32) +: 5*N_IPU*ELEN/32];
       int_ipu_operand1 = ipu_wide_operand1[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
       int_ipu_operand2 = ipu_wide_operand2[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
       int_ipu_operand3 = ipu_wide_operand3[ipu_operand_pnt_q*ELEN*N_IPU +: ELEN*N_IPU];
