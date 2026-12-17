@@ -27,6 +27,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pk
     input  zvwtype_t zvw_i, // to have rounding info regarding shifts 
     // Result Output
     output data_t result_o,
+    output logic signed [63:0] accmul_o, // since zvw only allows sew = 32 and full mul result should be maintained hence ill keep this as constant
     output logic  saturated_o,
     output logic  result_valid_o,
     input  logic  result_ready_i
@@ -43,7 +44,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pk
 
   // Multiplier
   always_comb begin: mult
-    is_mult = operation_valid_i && (operation_i inside {VMACC, VNMSAC, VMADD, VNMSUB, VMUL, VMULH, VMULHU, VMULHSU, VMULSFT});
+    is_mult = operation_valid_i && (operation_i inside {VMACC, VNMSAC, VMADD, VNMSUB, VMUL, VMULH, VMULHU, VMULHSU, VMULSFT, MULSFTACC, MULSFTACCO});
 
     // Mute the multiplier
     mult_result = '0;
@@ -226,6 +227,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pk
   always_comb begin : simd
     automatic logic [$clog2(Width):0] ew;
     simd_result    = '0;
+    accmul_o       = '0;
     result_valid_o = 1'b0;
     saturated_o    = 1'b0;
     // Calculate ew to find the element boarder for saturation
@@ -300,6 +302,7 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pk
         VCUNPACKR                        : simd_result = (Width == 64) ? ({op_s2_i[47 : 32], 16'b0, op_s2_i[15 : 0], 16'b0}) : (Width == 32) ? {op_s2_i[15 : 0], 16'b0} : 'b0;  // real part in lower 16 bits
         MULSFTV                          : simd_result = op_s2_i;
         MULSFTSI                         : simd_result = op_s1_i;
+        MULSFTACC, MULSFTACCO            : accmul_o = $signed(mult_result) >>> mulsft_ele;
         VMULH, VMULHU, VMULHSU           : begin
           simd_result = mult_result[2*Width-1:Width];
           for (int i = 0; i < $clog2(Width/8); i++)
@@ -313,7 +316,10 @@ module spatz_simd_lane import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pk
           result_valid_o = div_out_valid;
         end
         VMERGE: simd_result = op_s1_i;
-        default: simd_result = '0;
+        default:begin
+          simd_result = '0;
+          accmul_o = '0;
+        end
       endcase // operation_i
     end
   end // simd

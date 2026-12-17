@@ -18,6 +18,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     input  logic   operation_valid_i,
     output logic   operation_ready_o,
     input  logic [5*ELEN/32:0] mulsft_ele,
+    input  logic [VLEN-1:0] operand_v0_t_q_ipu,
     input  elen_t  op_s1_i,
     input  elen_t  op_s2_i,
     input  elen_t  op_d_i,
@@ -48,14 +49,42 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
   vew_e   sew;
   zvwtype_t zvw_q; 
   logic [9:0] mulsft_ele_q;
+  logic [VLEN-1:0] operand_v0_t_q_ipu_q;
   // Is the operation signed?
   logic is_signed;
 
   // Is the operation signed and is this not a VMULHSU?
   logic is_signed_and_not_vmulhsu;
 
+  logic signed [32*80-1:0] accreg_q, accreg_d; // the spec specifies it to be 80 bits wide and of 32 elements
+  logic signed [127:0] accmul;
   logic [1:0] op_count_q, op_count_d;
+  logic [$clog2(VLEN/32):0] word_idx_accreg_q, word_idx_accreg_d;
+  logic [(VLEN/32):0] iteration_idx_accreg_q, iteration_idx_accreg_d;
   `FF(op_count_q, op_count_d, '0)
+  `FF(word_idx_accreg_q, word_idx_accreg_d, '0)
+  `FF(iteration_idx_accreg_q, iteration_idx_accreg_d, '0)
+  `FF(accreg_q, accreg_d, '0)
+
+  always_comb begin : accreg_counter
+    word_idx_accreg_d = word_idx_accreg_q;
+    iteration_idx_accreg_d = iteration_idx_accreg_q;
+    if ((tag_o.is_accreg_write || tag_o.accreg_to_vd) && result_ready_i && result_valid_o && tag_o.last) begin
+      word_idx_accreg_d = '0;
+      iteration_idx_accreg_d = '0;
+    end
+    else if((tag_o.is_accreg_write || tag_o.accreg_to_vd) && result_ready_i && result_valid_o) begin
+      word_idx_accreg_d = word_idx_accreg_q;
+      if (word_idx_accreg_q + 2 >= VLEN/32) begin 
+        word_idx_accreg_d = '0;
+        iteration_idx_accreg_d = iteration_idx_accreg_q + 16;
+      end
+      else begin
+        word_idx_accreg_d = word_idx_accreg_q + 2;
+      end
+    end
+  end
+
   always_comb begin: proc_busy
     // Maintain state
     op_count_d = op_count_q;
@@ -82,10 +111,11 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     `FFL(tag_o, tag_i, operation_valid_i && operation_ready_o, '0)
     `FFL(zvw_q, tag_i.zvw_tags, operation_valid_i && operation_ready_o, '0)
     `FFL(mulsft_ele_q, mulsft_ele, operation_valid_i && operation_ready_o, '0)
+    `FFL(operand_v0_t_q_ipu_q, operand_v0_t_q_ipu, operation_valid_i && operation_ready_o, '0)
 
     // Is the operation signed?
     logic is_signed_d;
-    assign is_signed_d = operation_i inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT};
+    assign is_signed_d = operation_i inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT, MULSFTACC, MULSFTACCO};
     `FFL(is_signed, is_signed_d, operation_valid_i && operation_ready_o, 1'b0)
 
     // Is the operation signed and is this a VMULHSU?
@@ -105,9 +135,10 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
     assign sew   = sew_i;
     assign zvw_q = tag_i.zvw_tags;
     assign mulsft_ele_q = mulsft_ele;
+    assign operand_v0_t_q_ipu_q = operand_v0_t_q_ipu;
 
     // Is the operation signed?
-    assign is_signed = operation inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT};
+    assign is_signed = operation inside {VMIN, VMAX, VMULH, VMULHSU, VDIV, VREM, VMSGT, VMSLE, VMSLT, VSADD, VSSUB, VMULSFT, MULSFTACC, MULSFTACCO};
 
     // Is the operation signed and is this a VMULHSU?
     assign is_signed_and_not_vmulhsu = is_signed && (operation != VMULHSU);
@@ -246,7 +277,15 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
           saturated_o    = {{2{lane_signal_sat.ew32_sat}}, {2{lane_signal_sat.ew16_sat}}};
         end
         default: begin
-          result_o       = lane_signal_res.ew32_res;
+          if (tag_o.is_accreg_write) begin
+            if((tag_o.vm || operand_v0_t_q_ipu_q[word_idx_accreg_q + iteration_idx_accreg_q])) begin
+              if (tag_o.last)
+                accreg_d[word_idx_accreg_q*80 +: 80] = '0;
+              else 
+                accreg_d[word_idx_accreg_q*80 +: 80] = accreg_q[word_idx_accreg_q*80 +: 80] + accmul[63:0];
+            end
+          end 
+          result_o       = tag_o.accreg_to_vd ? ((accreg_q[word_idx_accreg_q*80 +: 80] + accmul[63:0]) >>> tag_o.zvw_tags.accsft) : lane_signal_res.ew32_res;
           result_valid_o = {4{lane_signal_res_valid.ew32_valid}};
           saturated_o    = {4{lane_signal_sat.ew32_sat}};
         end
@@ -276,6 +315,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[0]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[0]),
       .result_ready_i   (result_ready_i                    )
@@ -297,6 +337,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[1]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[1]),
       .result_ready_i   (result_ready_i                    )
@@ -318,6 +359,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                             ),
       .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew16_res        ),
+      .accmul_o         (/*only for 32 and 64b */        ),
       .saturated_o      (lane_signal_sat.ew16_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid),
       .result_ready_i   (result_ready_i                  )
@@ -339,6 +381,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                             ),
       .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew32_res        ),
+      .accmul_o         (accmul[63:0]                    ),
       .saturated_o      (lane_signal_sat.ew32_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew32_valid),
       .result_ready_i   (result_ready_i                  )
@@ -531,7 +574,15 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
           saturated_o    = {{2{lane_signal_sat.ew64_sat}}, {2{lane_signal_sat.ew32_sat}}, {2{lane_signal_sat.ew16_sat[1]}}, {2{lane_signal_sat.ew16_sat[0]}} };
         end
         rvv_pkg::EW_32: begin
-          result_o       = {lane_signal_res.ew64_res[31:0], lane_signal_res.ew32_res};
+          if (tag_o.accreg_to_vd) begin
+            for (int i = 0; i < 2; i++) begin
+              if((tag_o.vm || operand_v0_t_q_ipu_q[i + word_idx_accreg_q + iteration_idx_accreg_q]))
+                result_o[32*i +: 32]   = (accreg_q[80*(i+word_idx_accreg_q) +: 80] + $signed(accmul[64*i +: 64])) >>> tag_o.zvw_tags.accsft; 
+            end 
+          end
+          else begin
+            result_o     = {lane_signal_res.ew64_res[31:0], lane_signal_res.ew32_res};
+          end
           result_valid_o = {{4{lane_signal_res_valid.ew64_valid}}, {4{lane_signal_res_valid.ew32_valid}}};
           saturated_o    = {{4{lane_signal_sat.ew64_sat}}, {4{lane_signal_sat.ew32_sat}}};
         end
@@ -541,6 +592,20 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
           saturated_o    = {8{lane_signal_sat.ew64_sat}};
         end
       endcase
+    end
+
+    always_comb begin : collect_accreg
+    accreg_d = accreg_q;
+      if ((tag_o.is_accreg_write || tag_o.accreg_to_vd) && result_ready_i && result_valid_o) begin
+        for (int i = 0; i < 2; i++) begin
+          if((tag_o.vm || operand_v0_t_q_ipu_q[i + word_idx_accreg_q + iteration_idx_accreg_q])) begin
+            if(tag_o.last && tag_o.accreg_to_vd)
+              accreg_d = '0;
+            else 
+              accreg_d[80*(i + word_idx_accreg_q) +: 80] = accreg_q[80*(i + word_idx_accreg_q) +: 80] + $signed(accmul[64*i +: 64]);
+          end
+        end
+      end
     end
 
     // TODO: CHANGE
@@ -566,6 +631,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[0]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[0]),
       .result_ready_i   (result_ready_i                    )
@@ -587,6 +653,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[1]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[1]),
       .result_ready_i   (result_ready_i                    )
@@ -608,6 +675,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[2]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[2]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[2]),
       .result_ready_i   (result_ready_i                    )
@@ -629,6 +697,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                               ),
       .zvw_i            (zvw_q                             ),
       .result_o         (lane_signal_res.ew8_res[3]        ),
+      .accmul_o         (/*only for 32 and 64b */          ),
       .saturated_o      (lane_signal_sat.ew8_sat[3]        ),
       .result_valid_o   (lane_signal_res_valid.ew8_valid[3]),
       .result_ready_i   (result_ready_i                    )
@@ -650,6 +719,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                                ),
       .zvw_i            (zvw_q                              ),
       .result_o         (lane_signal_res.ew16_res[0]        ),
+      .accmul_o         (/*only for 32 and 64b */           ),
       .saturated_o      (lane_signal_sat.ew16_sat[0]        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid[0]),
       .result_ready_i   (result_ready_i                     )
@@ -671,6 +741,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                                ),
       .zvw_i            (zvw_q                              ),
       .result_o         (lane_signal_res.ew16_res[1]        ),
+      .accmul_o         (/*only for 32 and 64b */           ),
       .saturated_o      (lane_signal_sat.ew16_sat[1]        ),
       .result_valid_o   (lane_signal_res_valid.ew16_valid[1]),
       .result_ready_i   (result_ready_i                     )
@@ -692,6 +763,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                             ),
       .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew32_res        ),
+      .accmul_o         (accmul[63:0]                    ),
       .saturated_o      (lane_signal_sat.ew32_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew32_valid),
       .result_ready_i   (result_ready_i                  )
@@ -713,6 +785,7 @@ module spatz_ipu import spatz_pkg::*; import rvv_pkg::vew_e; import rvv_pkg::zvw
       .sew_i            (sew                             ),
       .zvw_i            (zvw_q                           ),
       .result_o         (lane_signal_res.ew64_res        ),
+      .accmul_o         (accmul[127:64]                  ),
       .saturated_o      (lane_signal_sat.ew64_sat        ),
       .result_valid_o   (lane_signal_res_valid.ew64_valid),
       .result_ready_i   (result_ready_i                  )

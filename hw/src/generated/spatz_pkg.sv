@@ -163,7 +163,11 @@ package spatz_pkg;
     VMULSFT,
     // Write element wise shift value in the MULSFT array
     MULSFTV,
-    MULSFTSI
+    MULSFTSI,
+    // Multiply, shift and accumulate
+    MULSFTACC,
+    // multiply, shift, accumulate, output and clear the accumulator
+    MULSFTACCO
   } op_e;
 
   // Execution units
@@ -315,6 +319,12 @@ package spatz_pkg;
     // is the destination a write to MULSFT array?
     logic is_mulsft_write;
 
+    // is this an accreg write?
+    logic is_accreg_write;
+
+    // will this clear accreg and write to a vector register?
+    logic accreg_to_vd;
+
     // Scalar input values
     elen_t rs1;
     elen_t rs2;
@@ -396,7 +406,6 @@ package spatz_pkg;
     elen_t result;
     logic [GPRWidth-1:0] rd;
     logic wb;
-    logic mulsft_wb;
   } vfu_rsp_t;
 
   ///////////////////

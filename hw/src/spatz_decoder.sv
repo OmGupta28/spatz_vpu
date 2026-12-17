@@ -473,7 +473,11 @@ module spatz_decoder
         riscv_instr::VDSMUL_VV,
         riscv_instr::VDSMACINI_V,
         riscv_instr::VDSMACINI_S,
-        riscv_instr::VDSMACINI_I: begin
+        riscv_instr::VDSMACINI_I,
+        riscv_instr::VDSMAC_VV,
+        riscv_instr::VDSMAC_VS,
+        riscv_instr::VDSMACO_VV,
+        riscv_instr::VDSMACO_VS: begin
           automatic opcodev_func3_e func3 = opcodev_func3_e'(decoder_req_i.instr[14:12]);
           automatic vreg_t arith_s1       = decoder_req_i.instr[19:15];
           automatic vreg_t arith_s2       = decoder_req_i.instr[24:20];
@@ -487,7 +491,10 @@ module spatz_decoder
           spatz_req.use_vd      = 1'b1;
           spatz_req.vd          = arith_d;
           spatz_req.ex_unit     = VFU;
-          spatz_req.is_mulsft_write = 1'b0; // default writes go to vrf
+          // default writes go to vrf
+          spatz_req.is_mulsft_write = 1'b0;
+          spatz_req.is_accreg_write = 1'b0;
+          spatz_req.accreg_to_vd    = 1'b0;
 
           // Decide which operands to use (vs1 or rs1 or imm)
           unique case (func3)
@@ -502,7 +509,9 @@ module spatz_decoder
             OPIVX,
             OPMVX: begin
               unique casez (decoder_req_i.instr)
-                riscv_instr::VDSMUL_VS: begin // the scalar is in the vector reg vs1[0] and not rs1/2
+                riscv_instr::VDSMUL_VS,
+                riscv_instr::VDSMAC_VS,
+                riscv_instr::VDSMACO_VS: begin // the scalar is in the vector reg vs1[0] and not rs1/2
                   spatz_req.use_vs1       = 1'b1;
                   spatz_req.vs1           = arith_s1;
                   spatz_req.is_vs1_scalar = 1'b1;
@@ -752,6 +761,21 @@ module spatz_decoder
                 spatz_req.use_vd          = 1'b0;
                 spatz_req.use_vs2         = 1'b0;
                 spatz_req.is_mulsft_write = 1'b1;
+              end
+            end
+            riscv_instr::VDSMAC_VV,
+            riscv_instr::VDSMAC_VS: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op              = MULSFTACC;
+                spatz_req.use_vd          = 1'b0;
+                spatz_req.is_accreg_write = 1'b1;
+              end
+            end
+            riscv_instr::VDSMACO_VV,
+            riscv_instr::VDSMACO_VS: begin
+              if (decoder_req_i.vtype.vsew == EW_32) begin
+                spatz_req.op           = MULSFTACCO;
+                spatz_req.accreg_to_vd = 1'b1;
               end
             end
 

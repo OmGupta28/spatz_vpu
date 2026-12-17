@@ -70,6 +70,8 @@ module spatz_vfu
     // Is this a comparison?
     logic is_cmp;
     vlen_t vl;
+    // vl_q for accumulator indexing
+    vlen_t vl_q;
     // Is this instruction unmasked?
     logic vm;
     // Is this instruction mask agnostic?
@@ -81,6 +83,8 @@ module spatz_vfu
     // Zvw csr fields
     zvwtype_t zvw_tags;
     logic is_mulsft_write;
+    logic is_accreg_write;
+    logic accreg_to_vd;
   } vfu_tag_t;
 
   logic [N_FPU-1:0] fpu_load_ready;
@@ -1012,7 +1016,7 @@ module spatz_vfu
         word_issued = fu_can_accept && fu_word_can_advance;
 
         // Are we ready to accept a result?
-        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || (vrf_wvalid_i || result_tag.is_mulsft_write) || (result_tag.is_cmp && !result_tag.last));
+        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || (vrf_wvalid_i || result_tag.is_mulsft_write || result_tag.is_accreg_write) || (result_tag.is_cmp && !result_tag.last));
 
         // Initialize the pointers
         reduction_pointer_d = '0;
@@ -1024,7 +1028,7 @@ module spatz_vfu
 
       Reduction_Wait: begin
         // Are we ready to accept a result?
-        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || vrf_wvalid_i || result_tag.is_mulsft_write);
+        result_ready = fu_word_complete && ((result_tag.wb && vfu_rsp_ready_i) || vrf_wvalid_i || result_tag.is_mulsft_write || result_tag.is_accreg_write);
 
         if (vfu_drained)
           reduction_state_d = Reduction_Init;
@@ -1320,12 +1324,15 @@ module spatz_vfu
       reduction      : spatz_req.op_arith.is_reduction,
       is_cmp         : is_cmp_req,
       vl             : spatz_req.vl,
+      vl_q           : vl_q,
       vm             : spatz_req.op_arith.vm,
       vma            : spatz_req.vtype.vma,
       is_merge       : ((spatz_req.op == VMERGE) || (spatz_req.op == VFMERGE)),
       valid_bytes    : valid_bytes_wr, // count of the number of valid bytes in the VRF word (write side)
       zvw_tags       : spatz_req.zvw_vcsr,
-      is_mulsft_write : spatz_req.is_mulsft_write
+      is_mulsft_write : spatz_req.is_mulsft_write,
+      is_accreg_write : spatz_req.is_accreg_write,
+      accreg_to_vd    : spatz_req.accreg_to_vd
     };
 
     case(operand_state_q)
@@ -1360,7 +1367,14 @@ module spatz_vfu
           end else if (spatz_req_valid && vl_q < spatz_req.vl && word_issued) begin
             vreg_addr_d[0] = vreg_addr_q[0] + (!spatz_req.op_arith.widen_vs2 || widening_upper_q);
             vreg_addr_d[1] = spatz_req.is_vs1_scalar ? vreg_addr_q[1] : vreg_addr_q[1] + (!spatz_req.op_arith.widen_vs1 || widening_upper_q);
-            vreg_addr_d[2] = vreg_addr_q[2] + (!spatz_req.op_arith.is_reduction && (!spatz_req.op_arith.is_narrowing || narrowing_upper_q) && !is_cmp_req);
+            if (spatz_req.accreg_to_vd) begin
+              if (vreg_addr_q[2] % NrWordsPerVector == NrWordsPerVector - 1)
+                vreg_addr_d[2] = vreg_addr_q[2] - (NrWordsPerVector - 1);
+              else
+                vreg_addr_d[2] = vreg_addr_q[2] + (!spatz_req.op_arith.is_reduction && (!spatz_req.op_arith.is_narrowing || narrowing_upper_q) && !is_cmp_req);
+            end
+            else 
+              vreg_addr_d[2] = vreg_addr_q[2] + (!spatz_req.op_arith.is_reduction && (!spatz_req.op_arith.is_narrowing || narrowing_upper_q) && !is_cmp_req);
           end
         end
        end
@@ -1599,7 +1613,7 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
 
   // Register file signals
   assign vrf_re_o    = vreg_r_req;
-  assign vrf_we_o    = result_tag.is_mulsft_write ? 1'b0 : vreg_we; //if the write is meant for the mulsft array then block vrf writes
+  assign vrf_we_o    = (result_tag.is_mulsft_write || result_tag.is_accreg_write) ? 1'b0 : vreg_we; //if the write is meant for the mulsft array then block vrf writes
   assign vrf_wbe_o   = vreg_wbe;
   always_comb begin : vrf_wdata_proc
     mulsft_d = mulsft_q;
@@ -1788,7 +1802,8 @@ assign vfcmp_result_accepted = result_tag.is_cmp && fu_word_complete && result_r
       .op_s1_i          (int_ipu_operand1[ipu*ELEN +: ELEN]                                                              ),
       .op_s2_i          (int_ipu_operand2[ipu*ELEN +: ELEN]                                                              ),
       .op_d_i           (int_ipu_operand3[ipu*ELEN +: ELEN]                                                              ),
-      .mulsft_ele       (int_ipu_mulsft_arr[ipu*10 +: 10]                                                                  ),
+      .mulsft_ele       (int_ipu_mulsft_arr[ipu*10 +: 10]                                                                ),
+      .operand_v0_t_q_ipu(operand_v0_t_q                                                                                 ),
       .tag_i            (input_tag                                                                                       ),
       .carry_i          ('0                                                                                              ),
       .sew_i            (sew                                                                                             ),
